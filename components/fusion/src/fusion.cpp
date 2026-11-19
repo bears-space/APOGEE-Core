@@ -49,6 +49,7 @@ void ekf_correct(SimpleEKF& ekf, float dd_z, float dt) {
 }
 
 void fusionProcess(void* pvParameters) {
+    // FIXME: Adapt this bloc to the baro channel
     sensor_channel_t* imu_channel = (sensor_channel_t*)pvParameters;
     if (imu_channel == NULL || imu_channel->config == NULL ||
         imu_channel->queue == NULL) {
@@ -109,14 +110,23 @@ esp_err_t fusionInit(void) {
     ESP_LOGI(TAG, "Initializing fusion module...");
 
     sensor_channel_id_t channel =
-        2;  // example for channel of the low g imu sensor
+        2;  // example for channel of the low_g_imu sensor
+    sensor_channel_id_t baro_channel = 11;
     sensor_channel_t* out_channel = NULL;
     sensor_channel_registry_t* registry = get_sensor_registry();
     esp_err_t err = sensor_registry_find(registry, channel, &out_channel);
+    esp_err_t baro_err =
+        sensor_registry_find(registry, baro_channel, &out_channel);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to find IMU channel: %s", esp_err_to_name(err));
         return err;
     }
+    if (baro_err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to find barometer channel: %s",
+                 esp_err_to_name(baro_err));
+        return baro_err;
+    }
+    // FIXME: I don't know how to adapt this to the baro
     if (out_channel == NULL || out_channel->queue == NULL ||
         out_channel->config == NULL ||
         out_channel->config->measurement_type != MEASUREMENT_IMU_LOW_G) {
