@@ -9,8 +9,8 @@
 #include "esp_log.h"
 #include "telemetry.h"
 
-static const float EKF_freq = 10.0f;  // Hz
-static const float g0 = 9.80665;      // m/s^2
+static const float g0 = 9.80665;         // m/s^2
+static const float EKF_period = 100.0f;  // ms
 
 static const char* TAG = "fusion";
 
@@ -85,6 +85,10 @@ void fusionProcess(void* pvParameters) {
     sensor_channel_t* imu_channel = args->imu_channel;
     sensor_channel_t* baro_channel = args->baro_channel;
 
+    QueueHandle_t imu_queue = imu_channel->queue;
+    // WARN: The current implementation of the barometer is a SIMULATION!
+    QueueHandle_t baro_queue = baro_channel->queue;
+
     SimpleEKF simple_ekf;
     simple_ekf.Init();
     ESP_LOGI(TAG, "[EKF] EKF initiated.");
@@ -93,14 +97,10 @@ void fusionProcess(void* pvParameters) {
     uint64_t last_timestamp_baro = 0;
 
     while (1) {
-        float dt = 1.0f / EKF_freq;
+        float dt = EKF_period / 1e3f;
 
         sensor_measurement_t imu_measurement;
-        QueueHandle_t imu_queue = imu_channel->queue;
-
-        // WARN: The current implementation of the barometer is a SIMULATION!
         sensor_measurement_t baro_measurement;
-        QueueHandle_t baro_queue = baro_channel->queue;
 
         ekf_predict(simple_ekf, dt);
         if (xQueueReceive(imu_queue, &imu_measurement, portMAX_DELAY) ==
@@ -110,7 +110,7 @@ void fusionProcess(void* pvParameters) {
             }
             // prevent dt from being too small or big
             if (dt <= 0.0f || dt > 1.0f) {
-                dt = 1.0f / EKF_freq;
+                dt = EKF_period / 1e3f;
             }
             last_timestamp_imu = imu_measurement.timestamp_us;
             // log the measurement data for debugging
@@ -141,7 +141,7 @@ void fusionProcess(void* pvParameters) {
             }
             // prevent dt from being too small or big
             if (dt <= 0.0f || dt > 1.0f) {
-                dt = 1.0f / EKF_freq;
+                dt = EKF_period / 1e3f;
             }
             last_timestamp_baro = baro_measurement.timestamp_us;
             // log the measurement data for debugging

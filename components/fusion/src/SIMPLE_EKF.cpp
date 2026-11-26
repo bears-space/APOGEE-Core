@@ -48,7 +48,7 @@ dspm::Mat SimpleEKF::StateXdot(dspm::Mat& x, float* u) {
 
     Xdot(0, 0) = x(1, 0);
     Xdot(1, 0) = x(2, 0);
-    // Xdot(3, 0) = 0;
+    // Xdot(2, 0) = 0;
     Xdot(3, 0) = x(1, 0) * std::pow(x(3, 0), 1.0f - config_.beta_coef) /
                  config_.gamma_coef;
 

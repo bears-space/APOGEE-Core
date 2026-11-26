@@ -10,8 +10,8 @@
 #include "telemetry.h"
 
 static const char* TAG = "barometer";
-static const float P0 = 97976;  // Pa
-static const float T0 = 23;     // °C
+static const float P0 = 101672;  // Pa
+static const float T0 = 19;      // °C
 
 static float random_normal(float mu, float sigma) {
     float normal_rw = 0;
