@@ -89,7 +89,8 @@ void fusionProcess(void* pvParameters) {
     simple_ekf.Init();
     ESP_LOGI(TAG, "[EKF] EKF initiated.");
 
-    uint64_t last_timestamp = 0;
+    uint64_t last_timestamp_imu = 0;
+    uint64_t last_timestamp_baro = 0;
 
     while (1) {
         float dt = 1.0f / EKF_freq;
@@ -104,16 +105,14 @@ void fusionProcess(void* pvParameters) {
         ekf_predict(simple_ekf, dt);
         if (xQueueReceive(imu_queue, &imu_measurement, portMAX_DELAY) ==
             pdPASS) {
-            // INFO: Handling the timestamps of several sensors will have to be
-            // reworked.
-            if (last_timestamp != 0) {
-                dt = (imu_measurement.timestamp_us - last_timestamp) / 1e6f;
+            if (last_timestamp_imu != 0) {
+                dt = (imu_measurement.timestamp_us - last_timestamp_imu) / 1e6f;
             }
             // prevent dt from being too small or big
             if (dt <= 0.0f || dt > 1.0f) {
                 dt = 1.0f / EKF_freq;
             }
-            last_timestamp = imu_measurement.timestamp_us;
+            last_timestamp_imu = imu_measurement.timestamp_us;
             // log the measurement data for debugging
             ESP_LOGI(TAG,
                      "[IMU Consumer] Received measurement: Accel: [%.2f, %.2f, "
@@ -132,21 +131,22 @@ void fusionProcess(void* pvParameters) {
             ekf_correct_imu(simple_ekf, z_acc, dt);
 
             ekf_logPerf(z_acc, simple_ekf.X(2, 0), simple_ekf.P(2, 2),
-                        last_timestamp / 1e6f);
+                        last_timestamp_imu / 1e6f);
         }
         if (xQueueReceive(baro_queue, &baro_measurement, portMAX_DELAY) ==
             pdPASS) {
-            if (last_timestamp != 0) {
-                dt = (baro_measurement.timestamp_us - last_timestamp) / 1e6f;
+            if (last_timestamp_baro != 0) {
+                dt = (baro_measurement.timestamp_us - last_timestamp_baro) /
+                     1e6f;
             }
             // prevent dt from being too small or big
             if (dt <= 0.0f || dt > 1.0f) {
                 dt = 1.0f / EKF_freq;
             }
-            last_timestamp = baro_measurement.timestamp_us;
+            last_timestamp_baro = baro_measurement.timestamp_us;
             // log the measurement data for debugging
             ESP_LOGI(TAG,
-                     "[IMU Consumer] Received measurement: "
+                     "[BARO Consumer] Received measurement: "
                      "Press: %.2f, Temp: %.2f, Time: %f.",
                      baro_measurement.data.barometer.pressure_pa,
                      baro_measurement.data.barometer.temperature_c,
@@ -155,7 +155,7 @@ void fusionProcess(void* pvParameters) {
             float p = baro_measurement.data.barometer.pressure_pa;
             ekf_correct_baro(simple_ekf, p, dt);
         }
-        ekf_logState(simple_ekf, last_timestamp / 1e6f);
+        ekf_logState(simple_ekf, last_timestamp_baro / 1e6f);
     }
 }
 
