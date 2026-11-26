@@ -99,7 +99,7 @@ static void barometer_task(void* arg) {
         vTaskDelete(NULL);
         return;
     }
-    ESP_LOGI(TAG, "%d: LOW-G IMU sensor task running, channel: %s", count++,
+    ESP_LOGI(TAG, "%d: BARO sensor task running, channel: %s", count++,
              channel->config->name);
 
     while (true) {  // the main loop for gathering and submitting sensor data

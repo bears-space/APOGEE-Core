@@ -11,7 +11,13 @@
 
 static const float EKF_freq = 10.0f;  // Hz
 static const float g0 = 9.80665;      // m/s^2
+
 static const char* TAG = "fusion";
+
+typedef struct {
+    sensor_channel_t* imu_channel;
+    sensor_channel_t* baro_channel;
+} fusion_task_args_t;
 
 constexpr float mg2SI(float mg) { return (mg / 1000.0f - 1) * 9.80665f; }
 
@@ -32,7 +38,7 @@ void ekf_predict(SimpleEKF& ekf, float dt) {
     // Prediction step
     ekf.Process(nullptr, dt);
 }
-void ekf_correct(SimpleEKF& ekf, float dd_z, float dt) {
+void ekf_correct_imu(SimpleEKF& ekf, float dd_z, float dt) {
     // Observation matrix
     dspm::Mat H(1, 4);
     H *= 0;
@@ -48,17 +54,36 @@ void ekf_correct(SimpleEKF& ekf, float dd_z, float dt) {
     ekf.Update(H, &measured, &predicted, &R);
 }
 
+void ekf_correct_baro(SimpleEKF& ekf, float p, float dt) {
+    // Observation matrix
+    dspm::Mat H(1, 4);
+    H *= 0;
+    H(0, 3) = 1.0f;
+
+    // Measurement noise vector covariance
+    float R = ekf.config_.S_p / dt;
+
+    float predicted = ekf.X(3, 0);
+    float measured = p;
+
+    // Correction step
+    ekf.Update(H, &measured, &predicted, &R);
+}
+
 void fusionProcess(void* pvParameters) {
-    // FIXME: Adapt this bloc to the baro channel
-    sensor_channel_t* imu_channel = (sensor_channel_t*)pvParameters;
-    if (imu_channel == NULL || imu_channel->config == NULL ||
-        imu_channel->queue == NULL) {
-        ESP_LOGE(TAG, "IMU consumer task received an invalid channel");
+    fusion_task_args_t* args = (fusion_task_args_t*)pvParameters;
+
+    if (args == NULL || args->imu_channel == NULL ||
+        args->imu_channel->queue == NULL || args->imu_channel->config == NULL ||
+        args->baro_channel == NULL || args->baro_channel->queue == NULL ||
+        args->baro_channel->config == NULL) {
+        ESP_LOGE(TAG, "Fusion consumer task received invalid channels");
         vTaskDelete(NULL);
         return;
     }
-    ESP_LOGI(TAG, "[IMU Consumer] IMU channel found with ID: %d",
-             imu_channel->config->id);
+
+    sensor_channel_t* imu_channel = args->imu_channel;
+    sensor_channel_t* baro_channel = args->baro_channel;
 
     SimpleEKF simple_ekf;
     simple_ekf.Init();
@@ -67,75 +92,117 @@ void fusionProcess(void* pvParameters) {
     uint64_t last_timestamp = 0;
 
     while (1) {
-        sensor_measurement_t measurement;
-        QueueHandle_t queue = imu_channel->queue;
+        float dt = 1.0f / EKF_freq;
 
-        if (xQueueReceive(queue, &measurement, portMAX_DELAY) == pdPASS) {
-            // log the measurement data for debugging
-            float dt = 1.0f / EKF_freq;
+        sensor_measurement_t imu_measurement;
+        QueueHandle_t imu_queue = imu_channel->queue;
+
+        // WARN: The current implementation of the barometer is a SIMULATION!
+        sensor_measurement_t baro_measurement;
+        QueueHandle_t baro_queue = baro_channel->queue;
+
+        ekf_predict(simple_ekf, dt);
+        if (xQueueReceive(imu_queue, &imu_measurement, portMAX_DELAY) ==
+            pdPASS) {
+            // INFO: Handling the timestamps of several sensors will have to be
+            // reworked.
             if (last_timestamp != 0) {
-                dt = (measurement.timestamp_us - last_timestamp) / 1e6f;
+                dt = (imu_measurement.timestamp_us - last_timestamp) / 1e6f;
             }
             // prevent dt from being too small or big
             if (dt <= 0.0f || dt > 1.0f) {
                 dt = 1.0f / EKF_freq;
             }
-            last_timestamp = measurement.timestamp_us;
+            last_timestamp = imu_measurement.timestamp_us;
+            // log the measurement data for debugging
             ESP_LOGI(TAG,
                      "[IMU Consumer] Received measurement: Accel: [%.2f, %.2f, "
                      "%.2f], Gyro: [%.2f, %.2f, %.2f], Temp: %.2f, Time: %f.",
-                     measurement.data.imu_low_g.xAcc,
-                     measurement.data.imu_low_g.yAcc,
-                     measurement.data.imu_low_g.zAcc,
-                     measurement.data.imu_low_g.xRate,
-                     measurement.data.imu_low_g.yRate,
-                     measurement.data.imu_low_g.zRate,
-                     measurement.data.imu_low_g.temperature,
-                     measurement.timestamp_us / 1e6f);
+                     imu_measurement.data.imu_low_g.xAcc,
+                     imu_measurement.data.imu_low_g.yAcc,
+                     imu_measurement.data.imu_low_g.zAcc,
+                     imu_measurement.data.imu_low_g.xRate,
+                     imu_measurement.data.imu_low_g.yRate,
+                     imu_measurement.data.imu_low_g.zRate,
+                     imu_measurement.data.imu_low_g.temperature,
+                     imu_measurement.timestamp_us / 1e6f);
 
-            ekf_predict(simple_ekf, dt);
+            float z_acc = mg2SI(imu_measurement.data.imu_low_g
+                                    .zAcc);  // Convert from mg to m/s^2
+            ekf_correct_imu(simple_ekf, z_acc, dt);
 
-            float z_acc = mg2SI(
-                measurement.data.imu_low_g.zAcc);  // Convert from mg to m/s^2
-            ekf_correct(simple_ekf, z_acc, dt);
-
-            ekf_logState(simple_ekf, last_timestamp / 1e6f);
             ekf_logPerf(z_acc, simple_ekf.X(2, 0), simple_ekf.P(2, 2),
                         last_timestamp / 1e6f);
         }
+        if (xQueueReceive(baro_queue, &baro_measurement, portMAX_DELAY) ==
+            pdPASS) {
+            if (last_timestamp != 0) {
+                dt = (baro_measurement.timestamp_us - last_timestamp) / 1e6f;
+            }
+            // prevent dt from being too small or big
+            if (dt <= 0.0f || dt > 1.0f) {
+                dt = 1.0f / EKF_freq;
+            }
+            last_timestamp = baro_measurement.timestamp_us;
+            // log the measurement data for debugging
+            ESP_LOGI(TAG,
+                     "[IMU Consumer] Received measurement: "
+                     "Press: %.2f, Temp: %.2f, Time: %f.",
+                     baro_measurement.data.barometer.pressure_pa,
+                     baro_measurement.data.barometer.temperature_c,
+                     baro_measurement.timestamp_us / 1e6f);
+
+            float p = baro_measurement.data.barometer.pressure_pa;
+            ekf_correct_baro(simple_ekf, p, dt);
+        }
+        ekf_logState(simple_ekf, last_timestamp / 1e6f);
     }
 }
 
 esp_err_t fusionInit(void) {
     ESP_LOGI(TAG, "Initializing fusion module...");
 
-    sensor_channel_id_t channel =
-        2;  // example for channel of the low_g_imu sensor
-    sensor_channel_id_t baro_channel = 11;
-    sensor_channel_t* out_channel = NULL;
     sensor_channel_registry_t* registry = get_sensor_registry();
-    esp_err_t err = sensor_registry_find(registry, channel, &out_channel);
+    sensor_channel_t* out_channel = NULL;
+    sensor_channel_t* baro_out_channel = NULL;
+    sensor_channel_id_t low_g_imu_channel = 2;
+    sensor_channel_id_t baro_channel = 11;
+
+    esp_err_t low_g_imu_err =
+        sensor_registry_find(registry, low_g_imu_channel, &out_channel);
     esp_err_t baro_err =
-        sensor_registry_find(registry, baro_channel, &out_channel);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to find IMU channel: %s", esp_err_to_name(err));
-        return err;
+        sensor_registry_find(registry, baro_channel, &baro_out_channel);
+
+    if (low_g_imu_err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to find IMU channel: %s",
+                 esp_err_to_name(low_g_imu_err));
+        return low_g_imu_err;
     }
     if (baro_err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to find barometer channel: %s",
                  esp_err_to_name(baro_err));
         return baro_err;
     }
-    // FIXME: I don't know how to adapt this to the baro
     if (out_channel == NULL || out_channel->queue == NULL ||
         out_channel->config == NULL ||
         out_channel->config->measurement_type != MEASUREMENT_IMU_LOW_G) {
         ESP_LOGE(TAG, "Invalid low-G IMU channel");
         return ESP_ERR_INVALID_STATE;
     }
+    if (baro_out_channel == NULL || baro_out_channel->queue == NULL ||
+        baro_out_channel->config == NULL ||
+        baro_out_channel->config->measurement_type != MEASUREMENT_IMU_LOW_G) {
+        ESP_LOGE(TAG, "Invalid low-G IMU channel");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    static fusion_task_args_t task_args = {
+        .imu_channel = out_channel,
+        .baro_channel = baro_out_channel,
+    };
 
     BaseType_t result =
-        xTaskCreate(fusionProcess, TAG, 8192, out_channel, 5, NULL);
+        xTaskCreate(fusionProcess, TAG, 8192, &task_args, 5, NULL);
 
     if (result != pdPASS) {
         ESP_LOGE(TAG, "Failed to create fusion task");
