@@ -10,17 +10,17 @@
 #include "telemetry.h"
 
 static const char* TAG = "barometer";
-static const float P0 = 101672;  // Pa
-static const float T0 = 19;      // °C
+// static const float P0 = 101672;  // Pa
+// static const float T0 = 19;      // °C
 
-static float random_normal(float mu, float sigma) {
-    float normal_rw = 0;
-    uint32_t random_word = esp_random();
-    float normalized_rw = (random_word + 0.5) / 4294967296.0;
-    float quantile_func = ltqnorm(normalized_rw);
-    normal_rw = mu + sigma * quantile_func;
-    return normal_rw;
-}
+// static float random_normal(float mu, float sigma) {
+//     float normal_rw = 0;
+//     uint32_t random_word = esp_random();
+//     float normalized_rw = (random_word + 0.5) / 4294967296.0;
+//     float quantile_func = ltqnorm(normalized_rw);
+//     normal_rw = mu + sigma * quantile_func;
+//     return normal_rw;
+// }
 
 static WE_sensorInterface_t pads;
 
@@ -57,31 +57,34 @@ bool barometer_init(void) {
         PADS_getSoftResetState(&pads, &swReset);
     } while (swReset);
 
+    if (WE_SUCCESS != PADS_setOutputDataRate(&pads, PADS_outputDataRate25Hz)) {
+        ESP_LOGE(TAG, "Failed to set output data rate");
+        return false;
+    }
+
+    PADS_enableBlockDataUpdate(&pads, PADS_enable);
+
     ESP_LOGI(TAG, "Initialization successful");
     return true;
 }
 
 bool barometer_read_pressure(float* pressure) {
-    // WARN: The pressure is SIMULATED!
-    *pressure = P0 + random_normal(0.0f, 0.01f);
-    // float pads_pressureFloat = 0;
-    // if (WE_SUCCESS == PADS_getPressure_float(&pads, &pads_pressureFloat)) {
-    //     *pressure = pads_pressureFloat;
-    //     return true;
-    // }
-    return true;
+    float pads_pressureFloat = 0;
+    if (WE_SUCCESS == PADS_getPressure_float(&pads, &pads_pressureFloat)) {
+        *pressure = pads_pressureFloat * 1e3f;
+        return true;
+    }
+    return false;
 }
 
 bool barometer_read_temperature(float* temperature) {
-    // WARN: The temperature is SIMULATED!
-    *temperature = T0 + random_normal(0.0f, 0.01f);
-    // float pads_temperatureFloat = 0;
-    // if (WE_SUCCESS ==
-    //     PADS_getTemperature_float(&pads,
-    //     &pads_temperatureFloat)) { *temperature =
-    //     pads_temperatureFloat; return true;
-    // }
-    return true;
+    float pads_temperatureFloat = 0;
+    if (WE_SUCCESS ==
+        PADS_getTemperature_float(&pads, &pads_temperatureFloat)) {
+        *temperature = pads_temperatureFloat;
+        return true;
+    }
+    return false;
 }
 
 static void barometer_task(void* arg) {
@@ -141,14 +144,14 @@ static void barometer_task(void* arg) {
 
 esp_err_t barometer_sensor_init(void) {
     if (!barometer_init()) {
-        ESP_LOGE(TAG, "Failed to initialize SIMULATED barometer");
+        ESP_LOGE(TAG, "Failed to initialize");
         return ESP_FAIL;
     }
 
     // create a config for the example sensor channel we want to create
     static const sensor_channel_config_t example_config = {
         .id = 11,  // channel id, must be unique for each channel
-        .name = "SIMULATED barometer sensor",
+        .name = "barometer sensor",
         .measurement_type = MEASUREMENT_BAROMETER,
         .nominal_period_us = 100000,
     };
@@ -177,7 +180,7 @@ esp_err_t barometer_sensor_init(void) {
         xTaskCreate(barometer_task, TAG, 4096, channel, 5, NULL);
 
     if (result != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create IMU task");
+        ESP_LOGE(TAG, "Failed to create task");
         return ESP_ERR_NO_MEM;
     }
 
