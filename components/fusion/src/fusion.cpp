@@ -9,7 +9,6 @@
 #include "esp_log.h"
 #include "telemetry.h"
 
-static const float g0 = 9.80665;         // m/s^2
 static const float EKF_period = 100.0f;  // ms
 
 static const char* TAG = "fusion";
@@ -26,7 +25,12 @@ constexpr uint64_t max(uint64_t a, uint64_t b) {
         return b;
     }
 }
-constexpr float mg2SI(float mg) { return (mg / 1e3f - 1) * g0; }
+constexpr float mg2SI(float mg) { return (mg / 1e3f - 1) * 9.08665; }
+constexpr void clamp(float* dt) {
+    if (*dt <= 0.0f || *dt > 1.0f) {
+        *dt = EKF_period / 1e3f;  // dt is in seconds and ELF_Period in ms
+    }
+}
 
 constexpr void ekf_logPerf(float meas, float kal, float cov, float tstmp) {
     ESP_LOGI(TAG, "[EKF] Performance (@ %f s): meas = %f, kal = %f, cov = %f,",
@@ -121,10 +125,7 @@ void fusionProcess(void* pvParameters) {
             if (last_timestamp_imu != 0) {
                 dt = (imu_measurement.timestamp_us - last_timestamp_imu) / 1e6f;
             }
-            // prevent dt from being too small or big
-            if (dt <= 0.0f || dt > 1.0f) {
-                dt = EKF_period / 1e3f;
-            }
+            clamp(&dt);
             last_timestamp_imu = imu_measurement.timestamp_us;
             memcpy(Xl, imu_measurement.data.imu_stm.Xl, sizeof(Xl));
             memcpy(hg_Xl, imu_measurement.data.imu_stm.hg_Xl, sizeof(hg_Xl));
@@ -150,10 +151,7 @@ void fusionProcess(void* pvParameters) {
                 dt = (baro_measurement.timestamp_us - last_timestamp_baro) /
                      1e6f;
             }
-            // prevent dt from being too small or big
-            if (dt <= 0.0f || dt > 1.0f) {
-                dt = EKF_period / 1e3f;
-            }
+            clamp(&dt);
             last_timestamp_baro = baro_measurement.timestamp_us;
             // log the measurement data for debugging
             ESP_LOGI(TAG,
