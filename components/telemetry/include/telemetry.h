@@ -10,6 +10,7 @@
 
 typedef enum {
     MEASUREMENT_IMU,
+    MEASUREMENT_IMU_STM,
     MEASUREMENT_IMU_LOW_G,
     MEASUREMENT_BAROMETER,
     MEASUREMENT_THERMOMETER,
@@ -37,6 +38,14 @@ typedef struct {
             float acceleration[3];
             float angular_velocity[3];
         } imu;
+
+        struct {
+            float Xl[3];
+            float hg_Xl[3];
+            float Rte[3];
+            float Temp;
+            bool Updated[4];
+        } imu_stm;
 
         struct {
             float xAcc;

@@ -48,6 +48,5 @@ class SimpleEKF : public ekf {
      */
     dspm::Mat StateXdot(dspm::Mat& x, float* u) override;
 
-   public:
     SimpleEKFConfig config_;
 };
