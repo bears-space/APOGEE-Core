@@ -1,3 +1,6 @@
 [submodule "submodules/wuerth_sensors_sdk_esp32"]
 	path = components/wuerth_sensors_sdk_esp32
 	url = git@github.com:bears-space/Sensors-SDK_ESP32.git
+[submodule "components/stm_sensors/lsm6dsv320x-pid"]
+	path = components/stm_sensors/lsm6dsv320x-pid
+	url = git@github.com:STMicroelectronics/lsm6dsv320x-pid.git
