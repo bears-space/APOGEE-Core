@@ -123,6 +123,10 @@ esp_err_t pipeline_create_channel(const sensor_channel_config_t* config);
 esp_err_t sensor_registry_find(sensor_channel_registry_t* registry,
                                sensor_channel_id_t id,
                                sensor_channel_t** out_channel);
+esp_err_t sensor_check_queue(sensor_channel_registry_t* registry,
+                             sensor_channel_id_t channel,
+                             sensor_channel_t** out_channel,
+                             measurement_type_t measurement_type);
 esp_err_t pipeline_deinit(void);
 
 #ifdef __cplusplus

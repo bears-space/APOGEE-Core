@@ -6,6 +6,7 @@
 #include <string>
 
 #include "SIMPLE_EKF.h"
+#include "esp_err.h"
 #include "esp_log.h"
 #include "telemetry.h"
 
@@ -89,7 +90,7 @@ void fusionProcess(void* pvParameters) {
         args->imu_channel->queue == NULL || args->imu_channel->config == NULL ||
         args->baro_channel == NULL || args->baro_channel->queue == NULL ||
         args->baro_channel->config == NULL) {
-        ESP_LOGE(TAG, "Fusion consumer task received invalid channels");
+        ESP_LOGE(TAG, "Task received invalid channels");
         vTaskDelete(NULL);
         return;
     }
@@ -103,7 +104,7 @@ void fusionProcess(void* pvParameters) {
 
     SimpleEKF simple_ekf;
     simple_ekf.Init();
-    ESP_LOGI(TAG, "[EKF] EKF initiated.");
+    ESP_LOGI(TAG, "[EKF] EKF initiated");
 
     uint64_t last_timestamp_imu = 0;
     uint64_t last_timestamp_baro = 0;
@@ -167,50 +168,32 @@ void fusionProcess(void* pvParameters) {
                         last_timestamp_baro / 1e6f);
         }
         ekf_logState(simple_ekf,
-                     max(last_timestamp_imu, last_timestamp_imu) / 1e6f);
+                     max(last_timestamp_imu, last_timestamp_baro) / 1e6f);
         xTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(EKF_period));
     }
 }
 
 esp_err_t fusionInit(void) {
-    ESP_LOGI(TAG, "Initializing fusion module...");
+    ESP_LOGI(TAG, "Initializing module...");
 
     sensor_channel_registry_t* registry = get_sensor_registry();
-    sensor_channel_t* out_channel = NULL;
+    sensor_channel_t* imu_out_channel = NULL;
     sensor_channel_t* baro_out_channel = NULL;
-    sensor_channel_id_t imu_channel = 3;
-    sensor_channel_id_t baro_channel = 11;
+    esp_err_t err;
 
-    esp_err_t imu_err =
-        sensor_registry_find(registry, imu_channel, &out_channel);
-    esp_err_t baro_err =
-        sensor_registry_find(registry, baro_channel, &baro_out_channel);
-
-    if (imu_err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to find IMU channel: %s",
-                 esp_err_to_name(imu_err));
-        return imu_err;
+    err =
+        sensor_check_queue(registry, 3, &imu_out_channel, MEASUREMENT_IMU_STM);
+    if (err != ESP_OK) {
+        return err;
     }
-    if (baro_err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to find barometer channel: %s",
-                 esp_err_to_name(baro_err));
-        return baro_err;
-    }
-    if (out_channel == NULL || out_channel->queue == NULL ||
-        out_channel->config == NULL ||
-        out_channel->config->measurement_type != MEASUREMENT_IMU_STM) {
-        ESP_LOGE(TAG, "Invalid IMU channel");
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (baro_out_channel == NULL || baro_out_channel->queue == NULL ||
-        baro_out_channel->config == NULL ||
-        baro_out_channel->config->measurement_type != MEASUREMENT_BAROMETER) {
-        ESP_LOGE(TAG, "Invalid IMU channel");
-        return ESP_ERR_INVALID_STATE;
+    err = sensor_check_queue(registry, 11, &baro_out_channel,
+                             MEASUREMENT_BAROMETER);
+    if (err != ESP_OK) {
+        return err;
     }
 
     static fusion_task_args_t task_args = {
-        .imu_channel = out_channel,
+        .imu_channel = imu_out_channel,
         .baro_channel = baro_out_channel,
     };
 
@@ -218,7 +201,7 @@ esp_err_t fusionInit(void) {
         xTaskCreate(fusionProcess, TAG, 8192, &task_args, 5, NULL);
 
     if (result != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create fusion task");
+        ESP_LOGE(TAG, "Failed to create task");
         return ESP_ERR_NO_MEM;
     }
 

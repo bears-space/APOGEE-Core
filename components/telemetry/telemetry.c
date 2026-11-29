@@ -221,6 +221,28 @@ esp_err_t sensor_registry_find(sensor_channel_registry_t* registry,
     return result;
 }
 
+esp_err_t sensor_check_queue(sensor_channel_registry_t* registry,
+                             sensor_channel_id_t channel,
+                             sensor_channel_t** out_channel,
+                             measurement_type_t measurement_type) {
+    if (out_channel == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = sensor_registry_find(registry, channel, out_channel);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG_PIPELINE, "Failed to find channel: %s",
+                 esp_err_to_name(err));
+        return err;
+    }
+    if (*out_channel == NULL || (*out_channel)->queue == NULL ||
+        (*out_channel)->config == NULL ||
+        (*out_channel)->config->measurement_type != measurement_type) {
+        ESP_LOGE(TAG_PIPELINE, "Invalid channel");
+        return ESP_ERR_INVALID_STATE;
+    }
+    return ESP_OK;
+}
+
 esp_err_t pipeline_submit_measurement(sensor_channel_t* channel,
                                       const sensor_measurement_t* measurement,
                                       TickType_t timeout) {
