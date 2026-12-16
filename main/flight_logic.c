@@ -25,7 +25,7 @@ static state_t current_state = STATE_IDLE;
 static QueueHandle_t sensor_queue;
 
 typedef struct sensor_data {
-    int data;
+    int data; 
 } sensor_data_t;
 
 
@@ -77,7 +77,7 @@ static esp_err_t start_timer(void) {
 
 esp_err_t flight_logic_init(void){
     esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase()); 
         err = nvs_flash_init(); 
     }
