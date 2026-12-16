@@ -6,7 +6,7 @@
 #include "freertos/timers.h"
 #include "freertos/queue.h"
 #include <stdint.h>
-
+#include "components/telemetry/include/telemetry.h"
 typedef enum { 
     STATE_IDLE = 0, 
     STATE_ARMED, 
@@ -23,10 +23,6 @@ typedef enum {
 static TimerHandle_t flight_timer = NULL;
 static state_t current_state = STATE_IDLE;
 static QueueHandle_t sensor_queue;
-
-typedef struct sensor_data {
-    int data; 
-} sensor_data_t;
 
 
 
@@ -86,7 +82,7 @@ esp_err_t flight_logic_init(void){
     current_state = get_flight_state_nvs();
     ESP_LOGI(TAG, "current state: %d", current_state);
 
-    sensor_queue = xQueueCreate(QUEUE_LENGTH, sizeof(sensor_data_t));
+    sensor_queue = xQueueCreate(QUEUE_LENGTH, sizeof(sensor_measurement_t));
 
     return ESP_FAIL;
 
