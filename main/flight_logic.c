@@ -6,7 +6,8 @@
 #include "freertos/timers.h"
 #include "freertos/queue.h"
 #include <stdint.h>
-#include "components/telemetry/include/telemetry.h"
+#include "telemetry.h"
+
 typedef enum { 
     STATE_IDLE = 0, 
     STATE_ARMED, 
