@@ -4,15 +4,9 @@
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/timers.h"
-
+#include "freertos/queue.h"
 #include <stdint.h>
 
-#define FLIGHT_TIMER_MS 60000
-#define TAG "flight"
-#define QUEUE_LENGTH 10 // change to actual queue Length 
-static TimerHandle_t flight_timer = NULL;
-static state_t current_state = STATE_IDLE;
-static QueueHandle_t sensor_queue;
 typedef enum { 
     STATE_IDLE = 0, 
     STATE_ARMED, 
@@ -23,26 +17,18 @@ typedef enum {
     STATE_LANDED 
 } state_t;
 
+#define FLIGHT_TIMER_MS 60000
+#define TAG "flight"
+#define QUEUE_LENGTH 10
+static TimerHandle_t flight_timer = NULL;
+static state_t current_state = STATE_IDLE;
+static QueueHandle_t sensor_queue;
+
 typedef struct sensor_data {
-    int data; // change to actual struct 
+    int data;
 } sensor_data_t;
 
 
-esp_err_t flight_logic_init(void){
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase()); 
-        err = nvs_flash_init(); 
-    }
-    if(err != ESP_OK) return err;
-
-    state_t current_state = get_flight_state_nvs();
-    ESP_LOGI(TAG, "current state: %d", current_state);
-
-    sensor_queue = xQueueCreate(QUEUE_LENGTH, sizeof(sensor_data_t));
-
-
-}
 
 static state_t get_flight_state_nvs(void) {
     nvs_handle_t h;
@@ -69,7 +55,7 @@ static void set_flight_state_nvs(state_t state) {
 }
 
 void myTimerCallback(TimerHandle_t xTimer) {
-    ESP_LOGI(TAG, "Timer expired!")
+    ESP_LOGI(TAG, "Timer expired!");
 }
 
 static esp_err_t start_timer(void) {
@@ -87,4 +73,21 @@ static esp_err_t start_timer(void) {
         return ESP_FAIL;
     }
     return ESP_OK;
+}
+
+esp_err_t flight_logic_init(void){
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase()); 
+        err = nvs_flash_init(); 
+    }
+    if(err != ESP_OK) return err;
+
+    current_state = get_flight_state_nvs();
+    ESP_LOGI(TAG, "current state: %d", current_state);
+
+    sensor_queue = xQueueCreate(QUEUE_LENGTH, sizeof(sensor_data_t));
+
+    return ESP_FAIL;
+
 }
