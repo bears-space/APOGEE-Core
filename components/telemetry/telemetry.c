@@ -92,25 +92,27 @@ esp_err_t sensor_registry_add(sensor_channel_registry_t* registry,
                 TAG_PIPELINE,
                 "sensor_registry_add: channel with ID %d already registered",
                 channel->config->id);
-            goto cleanup;
+            break;
         }
     }
 
-    if (registry->count == registry->capacity) {
-        result = sensor_registry_grow(registry);
+    if (result == ESP_OK) {
+        if (registry->count == registry->capacity) {
+            result = sensor_registry_grow(registry);
 
-        if (result != ESP_OK) {
-            ESP_LOGE(TAG_PIPELINE,
-                     "sensor_registry_add: failed to grow registry: %s",
-                     esp_err_to_name(result));
-            goto cleanup;
+            if (result != ESP_OK) {
+                ESP_LOGE(TAG_PIPELINE,
+                         "sensor_registry_add: failed to grow registry: %s",
+                         esp_err_to_name(result));
+            }
         }
     }
 
-    registry->items[registry->count] = channel;
-    registry->count++;
+    if (result == ESP_OK) {
+        registry->items[registry->count] = channel;
+        registry->count++;
+    }
 
-cleanup:
     xSemaphoreGive(registry->mutex);
     return result;
 }
