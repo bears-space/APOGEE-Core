@@ -58,6 +58,20 @@
 <ul class="current">
 <li class="toctree-l1 current"><a class="reference internal current" href="#">Telemetry Pipeline</a>
 <ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="#data-model">Data Model</a>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#sensor-channels">Sensor Channels</a>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#registry">Registry</a>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#lifecycle">Lifecycle</a>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#submitting-measurements">Submitting Measurements</a>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#current-api">Current API</a>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#implementation-notes">Implementation Notes</a>
+</li>
 </ul>
 </li>
 </ul>
@@ -110,19 +124,227 @@
 <div class="document" itemscope="itemscope" itemtype="http://schema.org/Article" role="main">
 <div class="section" itemprop="articleBody">
 <h1 id="telemetry-pipeline">Telemetry Pipeline<a class="headerlink" href="#telemetry-pipeline" title="Permanent link">¶</a></h1>
-<p>The Vigilant-Engine telemetry pipeline moves device measurements from firmware
-producers through encoding, transport, ingestion, and operator-facing outputs.</p>
+<p>The telemetry pipeline provides a small, uniform path for sensor tasks to publish measurements into per-sensor FreeRTOS queues. Each sensor channel owns one queue, tracks sequence and drop counters, and is registered by a unique channel ID so other tasks can find it later.</p>
+<p>The current implementation is intentionally minimal: it creates channels, stores them in a registry, accepts measurements, and optionally notifies a fusion/consumer task. It does not yet implement sensor fusion, queue draining, persistence, or channel destruction.</p>
 <div class="mermaid">flowchart TD
-    IMU["IMU-Erfassung&lt;br&gt;z. B. 500 Hz"] --&gt; Q["Messdaten-Queue"]
-    BARO["Barometer&lt;br&gt;z. B. 50 Hz"] --&gt; Q
-    GPS["GNSS&lt;br&gt;z. B. 10 Hz"] --&gt; Q
-    ADC["ADC / Spannung&lt;br&gt;z. B. 100 Hz"] --&gt; Q
-
-    Q --&gt; KF["Sensorfusion / Kalman-Filter"]
-    KF --&gt; STATE["Geschätzter Zustand&lt;br&gt;Position, Geschwindigkeit, Lage"]
-    STATE --&gt; LOG["Logging / Telemetrie"]
-    STATE --&gt; CTRL["Fluglogik"]
+    INIT["pipeline_init()"] --&gt; REG["Global sensor registry"]
+    CFG["sensor_channel_config_t"] --&gt; CREATE["pipeline_create_channel()"]
+    CREATE --&gt; REG
+    CREATE --&gt; Q["FreeRTOS queue&lt;br&gt;depth 10"]
+    TASK["Sensor task"] --&gt; SUBMIT["pipeline_submit_measurement()"]
+    SUBMIT --&gt; Q
+    SUBMIT --&gt; META["Pipeline metadata&lt;br&gt;sensor_id, type, sequence"]
+    SUBMIT --&gt; DROP["Drop counter&lt;br&gt;when queue is full"]
+    SUBMIT --&gt; NOTIFY["Optional task notification"]
+    Q --&gt; CONSUMER["Fusion / consumer task&lt;br&gt;not implemented yet"]
 </div>
+<h2 id="data-model">Data Model<a class="headerlink" href="#data-model" title="Permanent link">¶</a></h2>
+<p>All sensors publish a <code>sensor_measurement_t</code>. The same structure is used for IMU, barometer, GNSS, and ADC measurements.</p>
+<pre><code class="language-c">typedef enum {
+    MEASUREMENT_IMU,
+    MEASUREMENT_BAROMETER,
+    MEASUREMENT_GNSS,
+    MEASUREMENT_ADC
+} measurement_type_t;
+
+typedef enum {
+    MEASUREMENT_VALID = 1 &lt;&lt; 0,
+    MEASUREMENT_CALIBRATED = 1 &lt;&lt; 1,
+    MEASUREMENT_SATURATED = 1 &lt;&lt; 2,
+    MEASUREMENT_ERROR = 1 &lt;&lt; 3
+} measurement_flags_t;
+</code></pre>
+<p><code>flags</code> is a bitmask, so a measurement can combine states, for example <code>MEASUREMENT_VALID | MEASUREMENT_CALIBRATED</code>.</p>
+<pre><code class="language-c">typedef struct {
+    uint8_t sensor_id;
+    measurement_type_t type;
+
+    uint64_t timestamp_us;
+    uint32_t sequence;
+    uint32_t flags;
+
+    union {
+        struct {
+            float acceleration[3];
+            float angular_velocity[3];
+        } imu;
+
+        struct {
+            float pressure_pa;
+            float temperature_c;
+        } barometer;
+
+        struct {
+            double latitude_deg;
+            double longitude_deg;
+            float altitude_m;
+            float velocity_mps;
+        } gnss;
+
+        struct {
+            float voltage_v;
+            float current_a;
+        } adc;
+    } data;
+} sensor_measurement_t;
+</code></pre>
+<p>Use <code>esp_timer_get_time()</code> for <code>timestamp_us</code>. It returns microseconds and matches the units used by the pipeline configuration.</p>
+<p>When a measurement is submitted, the pipeline copies it before queueing and fills in these fields from the channel:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sensor_id</code></td>
+<td><code>channel-&gt;config-&gt;id</code></td>
+</tr>
+<tr>
+<td><code>type</code></td>
+<td><code>channel-&gt;config-&gt;measurement_type</code></td>
+</tr>
+<tr>
+<td><code>sequence</code></td>
+<td><code>channel-&gt;next_sequence++</code></td>
+</tr>
+</tbody>
+</table>
+<p>The sensor task should fill the timestamp, flags, and the relevant union payload.</p>
+<h2 id="sensor-channels">Sensor Channels<a class="headerlink" href="#sensor-channels" title="Permanent link">¶</a></h2>
+<p>A channel is configured with <code>sensor_channel_config_t</code>.</p>
+<pre><code class="language-c">typedef struct {
+    uint8_t id;
+    const char* name;
+    measurement_type_t measurement_type;
+
+    uint32_t nominal_period_us;
+    uint32_t notification_bit;
+} sensor_channel_config_t;
+</code></pre>
+<p>The <code>id</code> must be unique across registered channels. There is no fixed <code>SENSOR_IMU</code> enum in the current public API; choose stable numeric IDs for your application and keep them consistent.</p>
+<p><code>nominal_period_us</code> documents the intended sampling period. The current implementation stores it but does not enforce timing. Sensor tasks should use a delay that matches this value and the configured FreeRTOS tick rate.</p>
+<p><code>notification_bit</code> is used only when <code>channel-&gt;fusion_task</code> has been set. On successful submission, the pipeline calls <code>xTaskNotify(..., eSetBits)</code> with this bit. The current API does not yet provide a helper for assigning <code>fusion_task</code>.</p>
+<p>At runtime, each channel contains pipeline-owned state:</p>
+<pre><code class="language-c">typedef struct {
+    const sensor_channel_config_t* config;
+
+    QueueHandle_t queue;
+    TaskHandle_t fusion_task;
+
+    uint32_t next_sequence;
+    uint32_t dropped_measurements;
+} sensor_channel_t;
+</code></pre>
+<p>The queue is created dynamically with <code>xQueueCreate(10, sizeof(sensor_measurement_t))</code>. It currently holds 10 measurements.</p>
+<h2 id="registry">Registry<a class="headerlink" href="#registry" title="Permanent link">¶</a></h2>
+<p>The global registry owns the list of created channels:</p>
+<pre><code class="language-c">typedef struct {
+    sensor_channel_t** items;
+    size_t count;
+    size_t capacity;
+    SemaphoreHandle_t mutex;
+} sensor_channel_registry_t;
+</code></pre>
+<p>The registry starts empty, creates a mutex during <code>pipeline_init()</code>, grows from capacity 4 by doubling, and rejects duplicate channel IDs with <code>ESP_ERR_INVALID_STATE</code>.</p>
+<p>Use <code>get_sensor_registry()</code> and <code>sensor_registry_find()</code> to look up a channel after it has been created:</p>
+<pre><code class="language-c">sensor_channel_t* channel = NULL;
+esp_err_t err = sensor_registry_find(get_sensor_registry(), 1, &amp;channel);
+if (err != ESP_OK) {
+    return err;
+}
+</code></pre>
+<h2 id="lifecycle">Lifecycle<a class="headerlink" href="#lifecycle" title="Permanent link">¶</a></h2>
+<p>Telemetry is opt-in: <code>app_main()</code> initializes Vigilant Engine without starting sensor or fusion tasks. To use the pipeline, add <code>telemetry</code> to your component's dependencies and call <code>pipeline_init()</code> before creating channels; <code>vigilant_init()</code> does not initialize it.</p>
+<p>Typical setup:</p>
+<pre><code class="language-c">ESP_ERROR_CHECK(pipeline_init());
+
+static const sensor_channel_config_t example_config = {
+    .id = 1,
+    .name = "Example IMU Sensor",
+    .measurement_type = MEASUREMENT_IMU,
+    .nominal_period_us = 100000,
+};
+
+ESP_ERROR_CHECK(pipeline_create_channel(&amp;example_config));
+
+sensor_channel_t* channel = NULL;
+ESP_ERROR_CHECK(sensor_registry_find(get_sensor_registry(), 1, &amp;channel));
+</code></pre>
+<p>The <code>sensor_channel_config_t</code> is stored by pointer, so it must outlive the channel. Use static storage or another lifetime that remains valid for as long as the channel exists.</p>
+<p><code>pipeline_deinit()</code> currently succeeds only when the registry is empty. Since public channel destruction is not implemented yet, this is mainly useful before any channels are created.</p>
+<h2 id="submitting-measurements">Submitting Measurements<a class="headerlink" href="#submitting-measurements" title="Permanent link">¶</a></h2>
+<p>Sensor tasks submit measurements with:</p>
+<pre><code class="language-c">esp_err_t pipeline_submit_measurement(sensor_channel_t* channel,
+                                      const sensor_measurement_t* measurement,
+                                      TickType_t timeout);
+</code></pre>
+<p>Example:</p>
+<pre><code class="language-c">sensor_measurement_t measurement = {
+    .timestamp_us = (uint64_t)esp_timer_get_time(),
+    .flags = MEASUREMENT_VALID,
+    .data.imu = {
+        .acceleration = {0.0f, 0.0f, 9.81f},
+        .angular_velocity = {0.0f, 0.0f, 0.0f},
+    },
+};
+
+esp_err_t err = pipeline_submit_measurement(channel, &amp;measurement, 0);
+if (err == ESP_ERR_TIMEOUT) {
+    ESP_LOGW(TAG, "Measurement dropped, total: %lu",
+             (unsigned long)channel-&gt;dropped_measurements);
+}
+</code></pre>
+<p>If the queue is full, submission returns <code>ESP_ERR_TIMEOUT</code> and increments <code>channel-&gt;dropped_measurements</code>. The sequence number is incremented before queueing, so a consumer can detect gaps when drops occur.</p>
+<p>The example sensor in <code>main/sensor/example_sensor.c</code> uses <code>xTaskDelayUntil()</code> to publish simulated IMU measurements every 100 ms. It is not compiled or started by the default application. If enabled without a consumer draining the queue, the example will eventually report dropped measurements.</p>
+<h2 id="current-api">Current API<a class="headerlink" href="#current-api" title="Permanent link">¶</a></h2>
+<p>Public functions in <code>telemetry.h</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pipeline_init()</code></td>
+<td>Initializes the global sensor registry and mutex.</td>
+</tr>
+<tr>
+<td><code>pipeline_create_channel(config)</code></td>
+<td>Allocates a channel, creates its queue, and registers it.</td>
+</tr>
+<tr>
+<td><code>get_sensor_registry()</code></td>
+<td>Returns the global registry pointer.</td>
+</tr>
+<tr>
+<td><code>sensor_registry_find(registry, id, out_channel)</code></td>
+<td>Finds a registered channel by ID.</td>
+</tr>
+<tr>
+<td><code>pipeline_submit_measurement(channel, measurement, timeout)</code></td>
+<td>Copies metadata into a measurement and sends it to the channel queue.</td>
+</tr>
+<tr>
+<td><code>pipeline_deinit()</code></td>
+<td>Deinitializes an empty registry.</td>
+</tr>
+</tbody>
+</table>
+<p>Internal helpers in <code>telemetry.c</code> include registry initialization, growth, add, and deinit functions. Channel destruction is stubbed in the source today and is not exposed in the public header.</p>
+<h2 id="implementation-notes">Implementation Notes<a class="headerlink" href="#implementation-notes" title="Permanent link">¶</a></h2>
+<ul>
+<li>Channel IDs are <code>uint8_t</code> in configs and measurements; <code>sensor_channel_id_t</code> is currently <code>uint32_t</code> for lookups.</li>
+<li>Registry operations are protected by a FreeRTOS mutex.</li>
+<li>Per-channel fields such as <code>next_sequence</code> and <code>dropped_measurements</code> are updated by <code>pipeline_submit_measurement()</code> and are intended for one producer per channel.</li>
+<li><code>pipeline_create_channel()</code> allocates channel storage with <code>calloc()</code> and queue storage through FreeRTOS.</li>
+<li>On channel registration failure, the created queue and channel allocation are cleaned up.</li>
+<li>A future consumer/fusion task should read <code>sensor_measurement_t</code> values from each channel queue and handle sequence gaps.</li>
+</ul>
 </div>
 </div><footer>
 <div aria-label="Footer Navigation" class="rst-footer-buttons" role="navigation">
@@ -134,7 +356,7 @@ producers through encoding, transport, ingestion, and operator-facing outputs.</
 <!-- Copyright etc -->
 </div>
 <p>
-      Based on commit <a href="https://github.com/bears-space/vigilant-engine/tree/9f5e9de051930481f5f8c3a7c0e4a113d872111c" rel="noopener noreferrer" target="_blank">9f5e9de</a> -
+      Based on commit <a href="https://github.com/bears-space/vigilant-engine/tree/666c451b9231cfa7980c43a38aa2e916670bbc49" rel="noopener noreferrer" target="_blank">666c451</a> -
     <a href="https://github.com/bears-space/vigilant-engine" rel="noopener noreferrer" target="_blank">GitHub Repository</a>
      - Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
   </p>
