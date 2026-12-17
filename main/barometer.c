@@ -1,4 +1,5 @@
 #include "barometer.h"
+
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -87,8 +88,8 @@ static void barometer_task(void* arg) {
         return;
     }
     ESP_LOGI(TAG, "%d: Barometer sensor task running, channel: %s", count++,
-        channel->config->name);
-    while (true) { // the main loop for gathering and submitting sensor data
+             channel->config->name);
+    while (true) {  // the main loop for gathering and submitting sensor data
 
         bool success = barometer_read_pressure(&barometer_pressure) &&
                        barometer_read_temperature(&barometer_temperature);
@@ -96,12 +97,15 @@ static void barometer_task(void* arg) {
         // write to queue to simulate a measurement being sent
         sensor_measurement_t measurement = {
             .timestamp_us = (uint64_t)esp_timer_get_time(),
-            .data = {
-                .barometer = {
-                    .pressure_pa = barometer_pressure * 1000.0, // convert kPa to Pa
-                    .temperature_c = barometer_temperature,
+            .data =
+                {
+                    .barometer =
+                        {
+                            .pressure_pa = barometer_pressure *
+                                           1000.0,  // convert kPa to Pa
+                            .temperature_c = barometer_temperature,
+                        },
                 },
-            },
             .flags = MEASUREMENT_VALID,
         };
 
@@ -111,10 +115,12 @@ static void barometer_task(void* arg) {
             ESP_LOGE(TAG, "Barometer read failed");
         }
 
-        if((uxQueueSpacesAvailable(channel->queue) == 0)) {
-            // remove the oldest measurement from the queue to make space for the new one
+        if ((uxQueueSpacesAvailable(channel->queue) == 0)) {
+            // remove the oldest measurement from the queue to make space for
+            // the new one
             sensor_measurement_t dropped_measurement;
-            if (xQueueReceive(channel->queue, &dropped_measurement, 0) == pdPASS) {
+            if (xQueueReceive(channel->queue, &dropped_measurement, 0) ==
+                pdPASS) {
                 channel->dropped_measurements++;
                 ESP_LOGW(TAG, "Dropped oldest measurement, total dropped: %lu",
                          (unsigned long)channel->dropped_measurements);
@@ -132,13 +138,12 @@ static void barometer_task(void* arg) {
         xTaskDelayUntil(
             &last_wake_time,
             pdMS_TO_TICKS(1000)  // THIS MUST BE COMPLIANT WITH
-                                // CONFIG_FREERTOS_HZ AND nominal_period_us
+                                 // CONFIG_FREERTOS_HZ AND nominal_period_us
         );
     }
 }
 
-esp_err_t barometer_sensor_init(void)
-{    
+esp_err_t barometer_sensor_init(void) {
     // create a config for the example sensor channel we want to create
     static const sensor_channel_config_t example_config = {
         .id = 3,  // channel id, must be unique for each channel
@@ -166,7 +171,8 @@ esp_err_t barometer_sensor_init(void)
     }
 
     // start a FreeRTOS task for the example sensor channel
-    BaseType_t result = xTaskCreate(barometer_task, TAG, 2048, channel, 5, NULL);
+    BaseType_t result =
+        xTaskCreate(barometer_task, TAG, 2048, channel, 5, NULL);
 
     if (result != pdPASS) {
         ESP_LOGE(TAG, "Failed to create barometer task");
@@ -174,4 +180,3 @@ esp_err_t barometer_sensor_init(void)
 
     return ESP_OK;
 }
-

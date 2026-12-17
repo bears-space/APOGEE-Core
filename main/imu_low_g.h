@@ -10,5 +10,4 @@
 #include "platform.h"
 #include "vigilant.h"
 
-
 esp_err_t imu_low_g_sensor_init(void);
